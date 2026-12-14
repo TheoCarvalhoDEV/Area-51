@@ -397,17 +397,18 @@ button.nav-item {
 }
 
 /* Cartão do rodapé da coluna: fica colado embaixo pelo margin-top:auto. */
+/* Cartão só com Tema e Sair: folga igual em volta (antes havia 12px a mais
+   em cima, sobra de quando o cartão tinha conteúdo acima dos botões). */
 .sidebar-footer-card {
   margin-top: auto;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--sidebar-card-bg);
-  padding: 8px;
+  padding: 6px;
 }
 
 .sidebar-footer-actions {
   display: flex;
   gap: 6px;
-  margin-top: 12px;
 }
 
 /* Ações do rodapé (tema, sair) sobre superfície escura. */

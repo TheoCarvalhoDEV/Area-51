@@ -5,7 +5,8 @@
 
 const AuthUI = {
   registerType: 'pf', // 'pf' | 'pj' — tipo de locador escolhido no cadastro
-  view: 'login',      // 'login' | 'type' | 'register'
+  view: 'login',      // 'login' | 'type' | 'register' | 'esqueci' | 'redefinir'
+  _token: null,       // token do link de redefinição (#redefinir?token=...)
 
   eyeIcon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>`,
   eyeOffIcon: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-10-8-10-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 10 8 10 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`,
@@ -34,7 +35,8 @@ const AuthUI = {
   // servidor cobra (MIN_SENHA em server/rotas/auth.js) — a tela só adianta o aviso.
   // No login (newPw falso) NÃO restringe, senão usuários antigos com senha curta travam.
   pwField(id, newPw) {
-    const attrs = newPw ? 'required minlength="8" placeholder="Mín. 8 caracteres"' : 'required placeholder="Sua senha"';
+    // autocomplete: o gerenciador de senhas oferece a salva no login e guarda a nova no cadastro/redefinição
+    const attrs = newPw ? 'required minlength="8" autocomplete="new-password" placeholder="Mín. 8 caracteres"' : 'required autocomplete="current-password" placeholder="Sua senha"';
     const hint = newPw ? '<small class="auth-pw-hint">Mínimo de 8 caracteres.</small>' : '';
     return `
       <label class="auth-label">
@@ -68,8 +70,36 @@ const AuthUI = {
                   ${this.pwField('login-password')}
                 </div>
                 <div class="auth-forgot">
+                  <button type="button" class="auth-back" onclick="AuthUI.abrirEsqueci()">Esqueci minha senha</button>
                 </div>
                 <button type="submit" class="auth-btn" id="login-btn" style="margin-top: 20px;">Acessar Painel</button>
+              </form>
+            </div>
+
+            <!-- ESQUECI A SENHA: pede o link por e-mail -->
+            <div id="view-esqueci" style="display: none;">
+              <h2 class="auth-h2">Redefinir senha</h2>
+              <p class="auth-sub">Informe o e-mail da conta. Enviamos um link para você criar uma senha nova.</p>
+              <form onsubmit="AuthUI.handleEsqueci(event)">
+                <div class="auth-fields">
+                  <label class="auth-label">
+                    <span>E-MAIL</span>
+                    <input type="email" id="esqueci-email" class="auth-input" required placeholder="voce@email.com">
+                  </label>
+                </div>
+                <button type="submit" class="auth-btn" id="esqueci-btn" style="margin-top: 20px;">Enviar link</button>
+              </form>
+            </div>
+
+            <!-- REDEFINIR: aberta pelo link do e-mail -->
+            <div id="view-redefinir" style="display: none;">
+              <h2 class="auth-h2">Crie uma senha nova</h2>
+              <p class="auth-sub">Depois de salvar, você entra direto no painel.</p>
+              <form onsubmit="AuthUI.handleRedefinir(event)">
+                <div class="auth-fields">
+                  ${this.pwField('redefinir-password', true)}
+                </div>
+                <button type="submit" class="auth-btn" id="redefinir-btn" style="margin-top: 20px;">Salvar senha</button>
               </form>
             </div>
 
@@ -104,7 +134,10 @@ const AuthUI = {
     `;
     // Os CTAs "Começar grátis" da landing chegam com #cadastro: abrem direto
     // na escolha do tipo de locador, sem passar pelo login.
-    this.showView(location.hash === '#cadastro' ? 'type' : 'login');
+    // O link do e-mail chega com #redefinir?token=...
+    const [rota, query] = location.hash.split('?');
+    this._token = rota === '#redefinir' ? new URLSearchParams(query || '').get('token') : null;
+    this.showView(this._token ? 'redefinir' : rota === '#cadastro' ? 'type' : 'login');
     this._initWater();
   },
 
@@ -208,7 +241,7 @@ const AuthUI = {
   // ── Navegação entre views ──
   showView(view) {
     this.view = view;
-    ['login', 'type', 'register'].forEach(v => {
+    ['login', 'type', 'register', 'esqueci', 'redefinir'].forEach(v => {
       const el = document.getElementById('view-' + v);
       if (el) el.style.display = v === view ? '' : 'none';
     });
@@ -220,6 +253,9 @@ const AuthUI = {
     if (view === 'login') {
       q.textContent = 'Não tem uma conta?';
       a.textContent = 'Cadastre-se';
+    } else if (view === 'esqueci' || view === 'redefinir') {
+      q.textContent = 'Lembrou a senha?';
+      a.textContent = 'Voltar para o login';
     } else {
       q.textContent = 'Já tem uma conta?';
       a.textContent = 'Voltar para o login';
@@ -397,6 +433,57 @@ const AuthUI = {
         this._showError(this.translateError(error.message));
         btn.disabled = false;
         btn.textContent = 'Criar Conta';
+      });
+  },
+
+  // ── Esqueci a senha ──
+  // Leva o e-mail já digitado no login: quem esqueceu a senha costuma ter
+  // acabado de errá-la.
+  abrirEsqueci() {
+    document.getElementById('esqueci-email').value = document.getElementById('login-email').value.trim();
+    this.showView('esqueci');
+  },
+
+  handleEsqueci(e) {
+    e.preventDefault();
+    const btn = document.getElementById('esqueci-btn');
+    const email = document.getElementById('esqueci-email').value.trim();
+
+    document.getElementById('auth-error-msg').style.display = 'none';
+    btn.disabled = true;
+    btn.textContent = 'Aguarde...';
+
+    Api.esqueciSenha(email)
+      .then(() => this._showError(
+        'Se houver uma conta com esse e-mail, o link já foi enviado. Ele vale por 1 hora. Confira também a caixa de spam.', true))
+      .catch((error) => this._showError(this.translateError(error.message)))
+      .finally(() => {
+        btn.disabled = false;
+        btn.textContent = 'Enviar link';
+      });
+  },
+
+  handleRedefinir(e) {
+    e.preventDefault();
+    const btn = document.getElementById('redefinir-btn');
+    const senha = document.getElementById('redefinir-password').value;
+
+    document.getElementById('auth-error-msg').style.display = 'none';
+    btn.disabled = true;
+    btn.textContent = 'Aguarde...';
+
+    // O token sai da barra de endereço ANTES de entrar. Quando a sessão nova
+    // chega, o App redesenha pela hash, e com #redefinir ainda lá voltaria
+    // para esta tela. replaceState não dispara hashchange, e o token continua
+    // em this._token se for preciso tentar de novo.
+    history.replaceState(null, '', '#dashboard');
+
+    Api.redefinirSenha(this._token, senha)
+      .catch((error) => {
+        console.error(error);
+        this._showError(this.translateError(error.message));
+        btn.disabled = false;
+        btn.textContent = 'Salvar senha';
       });
   },
 

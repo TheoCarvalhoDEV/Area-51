@@ -121,6 +121,9 @@ roda local. Elas existem para o dia em que houver um servidor de verdade.
 | `DB_FILE` | `./data.db` | Caminho do banco. Os testes apontam para um arquivo descartável. |
 | `UPLOADS_DIR` | `./uploads` | Pasta das fotos e vídeos (vistorias e imóveis). |
 | `BACKUP_DIR` | `backups/` ao lado do banco | Onde ficam os backups automáticos. |
+| `APP_URL` | `http://localhost:<PORT>` | Endereço público do app, usado no link do e-mail de redefinição de senha (ex.: `https://meusimoveis.com.br`). Nunca é deduzido do `Host` da requisição: isso permitiria mandar um e-mail legítimo com link para o site de um atacante. |
+| `RESEND_API_KEY` | *(vazio)* | Chave do [Resend](https://resend.com) para enviar o e-mail de redefinição de senha. **Sem ela, o link sai no console do servidor**, o que serve para rodar local e para o dono recuperar a própria conta. |
+| `EMAIL_REMETENTE` | `Meus Imóveis <onboarding@resend.dev>` | Remetente do e-mail. O padrão do Resend só entrega para o e-mail do dono da conta Resend. Para mandar a qualquer usuário, verifique um domínio no Resend e use um endereço dele. |
 | `HTTPS` | *(vazio)* | Qualquer valor liga a flag `Secure` no cookie de sessão. **Ligue assim que houver HTTPS**: sem ela, o cookie trafega em claro. |
 | `TRUST_PROXY` | `false` | Defina **se e somente se** houver proxy reverso na frente (`1`, `loopback`, ou o IP dele). **Ligada sem proxy**, qualquer um forja o IP do aceite mandando `X-Forwarded-For`. **Desligada com proxy**, o IP de todos vira o do proxy: o limite por IP passa a valer para o site inteiro e o certificado registra o IP errado. O servidor avisa no console quando detecta o segundo caso. |
 

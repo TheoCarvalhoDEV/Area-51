@@ -38,3 +38,21 @@
   font-display: swap;
   src: url('../fonts/instrument-sans.woff2') format('woff2');
 }
+
+/* Landing (redesenho de 05/11): Plus Jakarta Sans nos títulos, Inter no corpo.
+   Variáveis, subset latin — fontsource 5.3.0, SIL Open Font License 1.1. */
+@font-face {
+  font-family: 'Plus Jakarta Sans';
+  font-style: normal;
+  font-weight: 500 800;
+  font-display: swap;
+  src: url('../fonts/plus-jakarta-sans-var.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 400 600;
+  font-display: swap;
+  src: url('../fonts/inter-var.woff2') format('woff2');
+}

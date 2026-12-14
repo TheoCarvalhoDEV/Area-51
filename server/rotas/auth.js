@@ -1,9 +1,8 @@
 // ═══════════════════════════════════════════════════════
 // Contas e sessão. Substitui supabaseClient.auth.
 //
-// O que NÃO existe mais e não é fingido: confirmação de e-mail e redefinição
-// de senha por e-mail. Não há serviço de envio. A tela correspondente saiu do
-// front — botão que não chega a e-mail nenhum é pior que botão nenhum.
+// O que NÃO existe e não é fingido: confirmação de e-mail no cadastro.
+// Redefinição de senha por e-mail existe (rotas /esqueci e /redefinir).
 // ═══════════════════════════════════════════════════════
 
 const express = require('express');
@@ -167,6 +166,122 @@ router.put('/senha', exigirLogin, limiteLogin, async (req, res) => {
     .run(req.usuario.id, lerCookie(req) || '');
 
   res.json({ ok: true });
+});
+
+// ── Esqueci a senha ─────────────────────────────────────────────────────
+//
+// O link vai por e-mail e leva um token de uso único que vence em 1 hora.
+// O token viaja na hash (#redefinir?token=), que o navegador não manda ao
+// servidor nem no Referer: não fica em log de acesso nem vaza para outro site.
+
+const VALIDADE_LINK_MS = 60 * 60_000;
+
+// Endereço do link vem da configuração, NUNCA do Host da requisição. Se viesse
+// do Host, bastaria pedir a redefinição da conta de alguém com
+// `Host: site-do-atacante`: a pessoa clicaria num e-mail legítimo e entregaria
+// o token a esse site.
+const APP_URL = (process.env.APP_URL || `http://localhost:${Number(process.env.PORT) || 3000}`)
+  .replace(/\/+$/, '');
+
+if (process.env.HTTPS && (!process.env.APP_URL || !process.env.RESEND_API_KEY)) {
+  console.warn('Aviso: sem APP_URL e RESEND_API_KEY, o link de redefinição de senha não chega ' +
+    'ao usuário (sai só no console do servidor). Ver README, "Variáveis de ambiente".');
+}
+
+// SHA-256 e não scrypt: o token tem 256 bits aleatórios, ninguém o adivinha
+// por dicionário. Hash lento serve para senha, que é escolhida por gente.
+const hashToken = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
+
+// Resend pela API HTTP, com o fetch do Node: um POST não justifica dependência.
+// Sem RESEND_API_KEY (rodando local), o link vai para o console de quem roda o
+// servidor. Isso não abre porta nova: quem lê esse console já tem o data.db.
+async function enviarLinkDeSenha(email, link) {
+  const chave = process.env.RESEND_API_KEY;
+  if (!chave) {
+    console.log(`[redefinir senha] ${email}: ${link}`);
+    return;
+  }
+  const r = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${chave}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      from: process.env.EMAIL_REMETENTE || 'Meus Imóveis <onboarding@resend.dev>',
+      to: [email],
+      subject: 'Redefinir sua senha — Meus Imóveis',
+      text: 'Recebemos um pedido para redefinir a senha da sua conta no Meus Imóveis.\n\n' +
+        `Para criar uma senha nova, abra este link (vale por 1 hora e funciona uma vez só):\n${link}\n\n` +
+        'Se não foi você, ignore este e-mail. Sua senha atual continua valendo.'
+    })
+  });
+  if (!r.ok) throw new Error(`Resend respondeu ${r.status}: ${await r.text()}`);
+}
+
+// Teto por IP: sem ele, a rota vira um jeito de encher a caixa de alguém.
+// ponytail: o teto é só por IP, e muitos endereços ainda conseguem mandar
+// e-mail em massa para a mesma conta. Se isso acontecer, contar também por
+// e-mail, como faz o FALHAS do login (limite.js).
+const limiteEsqueci = limitar({
+  escopo: 'auth-esqueci', max: 5, janelaMs: 15 * 60_000,
+  mensagem: 'Muitos pedidos de redefinição. Espere alguns minutos e tente de novo.'
+});
+
+router.post('/esqueci', limiteEsqueci, (req, res) => {
+  const email = String(req.body.email || '').trim();
+  if (!EMAIL_OK.test(email)) return res.status(400).json({ erro: 'E-mail inválido.' });
+
+  const u = db.prepare('select id, email from users where email = ?').get(email);
+  if (u) {
+    const token = crypto.randomBytes(32).toString('hex');
+    // Só o link mais novo vale. De carona, recolhe os vencidos de todo mundo
+    // (o mesmo esquema das sessões: sem agendador).
+    db.prepare('delete from senha_tokens where user_id = ? or expira_em < ?')
+      .run(u.id, new Date().toISOString());
+    db.prepare('insert into senha_tokens (token_hash, user_id, expira_em) values (?, ?, ?)')
+      .run(hashToken(token), u.id, new Date(Date.now() + VALIDADE_LINK_MS).toISOString());
+
+    // Sem await, de propósito. Esperar o provedor de e-mail tornaria a resposta
+    // lenta só para quem tem conta, e o relógio diria o que a mensagem esconde.
+    enviarLinkDeSenha(u.email, `${APP_URL}/app.html#redefinir?token=${token}`)
+      .catch(e => console.error('Falha ao enviar o e-mail de redefinição:', e.message));
+  }
+
+  // A mesma resposta para quem tem e quem não tem conta. Outra resposta
+  // transformaria esta rota num verificador de quem tem conta aqui.
+  res.json({ ok: true });
+});
+
+router.post('/redefinir', limiteLogin, async (req, res) => {
+  const senha = req.body.senha;
+  if (!senha || String(senha).length < MIN_SENHA) {
+    return res.status(400).json({ erro: `A senha precisa ter ao menos ${MIN_SENHA} caracteres.` });
+  }
+
+  // O hash da senha nova sai ANTES da consulta ao token. Depois do await só há
+  // código síncrono até apagar o token, então dois envios simultâneos do
+  // mesmo link não conseguem usá-lo os dois.
+  const { salt, senha_hash } = await criarSenha(String(senha));
+
+  const t = db.prepare(`
+    select t.user_id, t.expira_em, u.email, u.is_admin
+      from senha_tokens t join users u on u.id = t.user_id
+     where t.token_hash = ?
+  `).get(hashToken(req.body.token || ''));
+
+  if (!t || new Date(t.expira_em) < new Date()) {
+    return res.status(400).json({ erro: 'Este link é inválido ou já venceu. Peça um novo em "Esqueci minha senha".' });
+  }
+
+  db.prepare('update users set senha_hash = ?, salt = ? where id = ?').run(senha_hash, salt, t.user_id);
+  db.prepare('delete from senha_tokens where user_id = ?').run(t.user_id);
+  // Todas as sessões caem. Quem redefine a senha pode ter tido a conta usada
+  // por outra pessoa, e uma sessão antiga que continuasse viva anularia a troca.
+  db.prepare('delete from sessions where user_id = ?').run(t.user_id);
+  // A conta trancada por tentativas erradas destrava. Quem acabou de provar
+  // que lê o e-mail da conta é o dono dela.
+  limite.limparFalhasDeLogin(t.email);
+
+  abrirSessao(res, t.user_id);
+  res.json({ user: publico({ id: t.user_id, email: t.email, is_admin: t.is_admin }) });
 });
 
 // ── Excluir a própria conta ─────────────────────────────────────────────
