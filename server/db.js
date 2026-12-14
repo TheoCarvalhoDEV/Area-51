@@ -257,6 +257,18 @@ create table if not exists midias_imovel (
   created_at  text not null
 );
 create index if not exists midias_imovel_idx on midias_imovel (property_id, capa desc, created_at);
+`,
+
+  // 3 — redefinição de senha por e-mail (11/2026). Guarda o HASH do token, não
+  // o token: quem copiar o data.db não leva junto um link que troca a senha
+  // de alguém.
+  `
+create table senha_tokens (
+  token_hash text primary key,
+  user_id    text not null references users(id) on delete cascade,
+  expira_em  text not null
+);
+create index senha_tokens_user_idx on senha_tokens (user_id);
 `
 ];
 

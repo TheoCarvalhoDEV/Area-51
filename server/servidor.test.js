@@ -180,6 +180,73 @@ test('sessao expirada e recusada E apagada na leitura', async () => {
   assert.strictEqual(n, 0, 'sessao vencida some na leitura, sem agendador');
 });
 
+// ── Esqueci a senha ─────────────────────────────────────────────────────
+
+// Sem RESEND_API_KEY o link sai no console; o teste o pesca de la. O envio
+// roda sem await na rota, entao espera um tique antes de ler.
+async function pedirLink(c, email) {
+  const linhas = [];
+  const original = console.log;
+  console.log = (...a) => linhas.push(a.join(' '));
+  try {
+    const r = await c('POST', '/api/auth/esqueci', { email });
+    await new Promise(ok => setImmediate(ok));
+    const m = linhas.join('\n').match(/#redefinir\?token=([0-9a-f]{64})/);
+    return { r, token: m && m[1] };
+  } finally {
+    console.log = original;
+  }
+}
+
+test('esqueci: conta existente e inexistente dao a MESMA resposta, e so a existente gera link', async () => {
+  const c = cliente();
+  await c('POST', '/api/auth/registrar', { email: 'esqueceu@teste.com', senha: 'antiga123' });
+  const existe = await pedirLink(anon, 'esqueceu@teste.com');
+  const naoExiste = await pedirLink(anon, 'ninguem-aqui@teste.com');
+  assert.strictEqual(existe.r.status, 200);
+  assert.deepStrictEqual(existe.r.dados, naoExiste.r.dados);
+  assert.ok(existe.token, 'conta existente recebe o link');
+  assert.strictEqual(naoExiste.token, null, 'conta inexistente nao gera link nenhum');
+
+  // O banco guarda o hash, nao o token que foi no e-mail.
+  const { db } = require('./db');
+  assert.strictEqual(db.prepare('select count(*) n from senha_tokens where token_hash = ?').get(existe.token).n, 0);
+});
+
+test('redefinir: troca a senha, derruba as sessoes antigas, entra, e o link nao serve duas vezes', async () => {
+  const velha = cliente();
+  await velha('POST', '/api/auth/registrar', { email: 'redefine@teste.com', senha: 'antiga123' });
+  assert.strictEqual((await velha('GET', '/api/contracts')).status, 200);
+
+  const { token } = await pedirLink(anon, 'redefine@teste.com');
+  const nova = cliente();
+  assert.strictEqual((await nova('POST', '/api/auth/redefinir', { token, senha: 'curta' })).status, 400,
+    'o minimo de 8 vale aqui tambem');
+  const r = await nova('POST', '/api/auth/redefinir', { token, senha: 'novinha123' });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.dados.user.email, 'redefine@teste.com');
+  assert.strictEqual((await nova('GET', '/api/contracts')).status, 200, 'sai da redefinicao ja logado');
+  assert.strictEqual((await velha('GET', '/api/contracts')).status, 401, 'a sessao antiga caiu');
+
+  assert.strictEqual((await cliente()('POST', '/api/auth/entrar', { email: 'redefine@teste.com', senha: 'antiga123' })).status, 401);
+  assert.strictEqual((await cliente()('POST', '/api/auth/entrar', { email: 'redefine@teste.com', senha: 'novinha123' })).status, 200);
+  assert.strictEqual((await cliente()('POST', '/api/auth/redefinir', { token, senha: 'outra12345' })).status, 400,
+    'link usado nao vale de novo');
+});
+
+test('redefinir: so o link mais novo vale, e link vencido e recusado', async () => {
+  const { db } = require('./db');
+  await cliente()('POST', '/api/auth/registrar', { email: 'vence@teste.com', senha: 'antiga123' });
+  const primeiro = (await pedirLink(anon, 'vence@teste.com')).token;
+  const segundo = (await pedirLink(anon, 'vence@teste.com')).token;
+  assert.strictEqual((await cliente()('POST', '/api/auth/redefinir', { token: primeiro, senha: 'novinha123' })).status, 400);
+
+  db.prepare("update senha_tokens set expira_em = ? where user_id = (select id from users where email = 'vence@teste.com')")
+    .run(new Date(Date.now() - 1000).toISOString());
+  assert.strictEqual((await cliente()('POST', '/api/auth/redefinir', { token: segundo, senha: 'novinha123' })).status, 400);
+  assert.strictEqual((await cliente()('POST', '/api/auth/redefinir', { senha: 'novinha123' })).status, 400, 'sem token');
+});
+
 // ── ESCOPO: o teste que substitui a RLS ─────────────────────────────────
 
 const RECURSOS = ['contracts', 'properties', 'clients', 'financial_records', 'inspections'];

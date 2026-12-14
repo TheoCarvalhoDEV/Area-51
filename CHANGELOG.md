@@ -12,6 +12,13 @@ Registro de todas as alterações do sistema, para o time ter uma referência ú
 
 ---
 
+## 2026-11-18 — "Esqueci minha senha" de volta
+
+- **Redefinição de senha por e-mail:** tinha saído junto com a Supabase em 26/08, e quem esquecia a senha ficava trancado fora. Agora há o link no login, a tela de pedir o link e a tela de senha nova (`#redefinir?token=`). Quem salva a senha nova já entra no painel. O e-mail sai pelo Resend (`RESEND_API_KEY`). Sem a chave, o link aparece no console do servidor. Migration 3 (`senha_tokens`, guarda só o hash do token). Testes: a mesma resposta com ou sem conta, uso único, só o link mais novo vale, link vencido é recusado, as sessões antigas caem.
+- Campos de senha ganharam `autocomplete` (`current-password`/`new-password`), para o gerenciador de senhas oferecer e guardar a senha.
+
+---
+
 ## 2026-11-04 — painel do cliente volta a listar os contratos
 
 - **Fix:** o painel do cliente nunca listava os contratos dele — `contratosDe` lia `cpf_locatario`, campo que nenhum modelo tem (o certo é `doc_locatario`). Com isso a pergunta "posso excluir este cliente?" sempre respondia "sem contrato". O teste usava o mesmo nome errado e passava; agora confere o nome do campo contra os próprios modelos.

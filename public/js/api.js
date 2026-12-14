@@ -156,6 +156,17 @@ const Api = {
     }
   },
 
+  // Responde igual tenha ou não conta com esse e-mail (o servidor esconde).
+  esqueciSenha(email) { return this._req('POST', 'auth/esqueci', { email }); },
+
+  // O servidor troca a senha e já abre a sessão: quem redefine sai logado.
+  async redefinirSenha(token, senha) {
+    const r = await this._req('POST', 'auth/redefinir', { token, senha });
+    this.usuario = r.user;
+    this._emitir();
+    return r.user;
+  },
+
   // A senha atual é cobrada no servidor: sessão roubada não troca a senha.
   trocarSenha(atual, nova) { return this._req('PUT', 'auth/senha', { atual, senha: nova }); },
   excluirConta(senha) { return this._req('DELETE', 'auth/conta', { senha }); }
